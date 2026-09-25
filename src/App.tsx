@@ -111,7 +111,7 @@ export default function App() {
   ] : [];
   const aiMarket = current ? { current, signal: current, technical, smc, setup } : null;
   const gateDirection = supervisor?.decision === 'LONG' || supervisor?.decision === 'SHORT' ? supervisor.decision : null;
-  const gateAllowed = !!supervisor && !!setup && gateDirection === setup.side && setup.side !== 'WAIT' && supervisor.agentsUsed >= 3 && ['A+', 'A'].includes(supervisor.quality) && supervisor.score >= 50 && supervisor.agreement >= 60 && setup.riskReward >= 1.5;
+  const gateAllowed = !!supervisor && !!setup && setup.side !== 'WAIT' && gateDirection === setup.side && supervisor.agentsUsed >= 3 && ['A+', 'A'].includes(supervisor.quality) && supervisor.score >= 50 && supervisor.agreement >= 60 && setup.riskReward >= 1.5;
   const paperQuantity = setup && setup.entry > 0 && setup.stop > 0 ? ((1000 * 0.005) / Math.abs(setup.entry - setup.stop)) : 0;
   const gatedQuantity = gateAllowed ? paperQuantity : 0;
 
