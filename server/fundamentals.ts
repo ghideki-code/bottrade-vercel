@@ -1,7 +1,7 @@
 import { getCandles, type Candle } from './market.js';
 import type { FundamentalMetric, FundamentalSnapshot } from '../src/utils/fundamentalTypes.js';
 
-const mappings: Record<string, { coinId: string; chain: string }> = {
+const mappings: Record<string, { coinId: string; chain?: string }> = {
   BTCUSDT: { coinId: 'bitcoin', chain: 'Bitcoin' },
   ETHUSDT: { coinId: 'ethereum', chain: 'Ethereum' },
   SOLUSDT: { coinId: 'solana', chain: 'Solana' },
@@ -10,6 +10,62 @@ const mappings: Record<string, { coinId: string; chain: string }> = {
   ADAUSDT: { coinId: 'cardano', chain: 'Cardano' },
   SUIUSDT: { coinId: 'sui', chain: 'Sui' },
   NEARUSDT: { coinId: 'near', chain: 'Near' },
+  XRPUSDT: { coinId: 'ripple', chain: 'XRPL' },
+  TRXUSDT: { coinId: 'tron', chain: 'Tron' },
+  DOGEUSDT: { coinId: 'dogecoin', chain: 'Doge' },
+  XLMUSDT: { coinId: 'stellar', chain: 'Stellar' },
+  BCHUSDT: { coinId: 'bitcoin-cash', chain: 'Bitcoincash' },
+  LTCUSDT: { coinId: 'litecoin', chain: 'Litecoin' },
+  HBARUSDT: { coinId: 'hedera-hashgraph', chain: 'Hedera' },
+  ICPUSDT: { coinId: 'internet-computer', chain: 'ICP' },
+  ARBUSDT: { coinId: 'arbitrum', chain: 'Arbitrum' },
+  POLUSDT: { coinId: 'polygon-ecosystem-token', chain: 'Polygon' },
+  ALGOUSDT: { coinId: 'algorand', chain: 'Algorand' },
+  ATOMUSDT: { coinId: 'cosmos', chain: 'CosmosHub' },
+  INJUSDT: { coinId: 'injective-protocol', chain: 'Injective' },
+  STXUSDT: { coinId: 'blockstack', chain: 'Stacks' },
+  FILUSDT: { coinId: 'filecoin', chain: 'Filecoin' },
+  APTUSDT: { coinId: 'aptos', chain: 'Aptos' },
+  SEIUSDT: { coinId: 'sei-network', chain: 'Sei' },
+  OPUSDT: { coinId: 'optimism', chain: 'OP Mainnet' },
+  LINKUSDT: { coinId: 'chainlink' },
+  ZECUSDT: { coinId: 'zcash' },
+  UNIUSDT: { coinId: 'uniswap' },
+  SHIBUSDT: { coinId: 'shiba-inu' },
+  TAOUSDT: { coinId: 'bittensor' },
+  QNTUSDT: { coinId: 'quant-network' },
+  AAVEUSDT: { coinId: 'aave' },
+  PEPEUSDT: { coinId: 'pepe' },
+  ENAUSDT: { coinId: 'ethena' },
+  ONDOUSDT: { coinId: 'ondo-finance' },
+  JSTUSDT: { coinId: 'just' },
+  SKYUSDT: { coinId: 'sky' },
+  DOTUSDT: { coinId: 'polkadot' },
+  WLDUSDT: { coinId: 'worldcoin-wld' },
+  JUPUSDT: { coinId: 'jupiter-exchange-solana' },
+  SYRUPUSDT: { coinId: 'syrup' },
+  RENDERUSDT: { coinId: 'render-token' },
+  CAKEUSDT: { coinId: 'pancakeswap-token' },
+  DASHUSDT: { coinId: 'dash' },
+  ETHFIUSDT: { coinId: 'ether-fi' },
+  ZROUSDT: { coinId: 'layerzero' },
+  WLFIUSDT: { coinId: 'world-liberty-financial' },
+  PYTHUSDT: { coinId: 'pyth-network' },
+  RAYUSDT: { coinId: 'raydium' },
+  TIAUSDT: { coinId: 'celestia' },
+  PENGUUSDT: { coinId: 'pudgy-penguins' },
+  FETUSDT: { coinId: 'fetch-ai' },
+  CRVUSDT: { coinId: 'curve-dao-token' },
+  TRUMPUSDT: { coinId: 'official-trump' },
+  XPLUSDT: { coinId: 'plasma' },
+  VIRTUALUSDT: { coinId: 'virtual-protocol' },
+  STRKUSDT: { coinId: 'starknet' },
+  PENDLEUSDT: { coinId: 'pendle' },
+  LDOUSDT: { coinId: 'lido-dao' },
+  BONKUSDT: { coinId: 'bonk' },
+  ARUSDT: { coinId: 'arweave' },
+  JTOUSDT: { coinId: 'jito-governance-token' },
+  EIGENUSDT: { coinId: 'eigenlayer' },
 };
 const DAY = 86_400_000;
 const missing = (source: string, reason: string): FundamentalMetric => ({ value: null, source, asOf: null, reason });
@@ -47,26 +103,45 @@ export function createFundamentalService(options: { fetcher?: typeof fetch; cand
     if (!response.ok) throw new Error('Fonte indisponível');
     return response.json() as Promise<unknown>;
   };
+  type MarketCoin = { id?: unknown; symbol?: unknown; circulating_supply?: unknown; max_supply?: unknown; last_updated?: unknown };
+  let marketCache: { expires: number; coins: Map<string, MarketCoin> } | undefined;
+  let marketPending: Promise<Map<string, MarketCoin> | null> | undefined;
+  let retryMarketAfter = 0;
+  async function coinMarkets(): Promise<Map<string, MarketCoin> | null> {
+    if (marketCache && marketCache.expires > clock()) return marketCache.coins;
+    if (marketPending) return marketPending;
+    if (clock() < retryMarketAfter) return null;
+    const params = new URLSearchParams({ vs_currency: 'usd', ids: [...new Set(Object.values(mappings).map(mapping => mapping.coinId))].join(','), per_page: '250', sparkline: 'false' });
+    marketPending = getJson(`https://api.coingecko.com/api/v3/coins/markets?${params}`).then(data => {
+      if (!Array.isArray(data) || !data.length) throw new Error('Resposta de mercado inválida');
+      const coins = new Map<string, MarketCoin>();
+      for (const item of data) if (item && typeof item === 'object' && typeof (item as MarketCoin).id === 'string') coins.set((item as { id: string }).id, item as MarketCoin);
+      if (!coins.size) throw new Error('Resposta de mercado inválida');
+      marketCache = { coins, expires: clock() + 300_000 };
+      return coins;
+    }).catch(() => { retryMarketAfter = clock() + 60_000; return null; }).finally(() => { marketPending = undefined; });
+    return marketPending;
+  }
   async function load(symbol: string): Promise<FundamentalSnapshot> {
     const now = clock(), mapping = mappings[symbol];
     let circulating = missing('CoinGecko', mapping ? 'Oferta circulante indisponível ou desatualizada.' : 'Ativo sem mapeamento confiável no CoinGecko.');
     let maximum = missing('CoinGecko', mapping ? 'Oferta máxima indisponível ou não informada.' : 'Ativo sem mapeamento confiável no CoinGecko.');
-    let tvl: FundamentalSnapshot['tvl'] = { ...missing('DefiLlama', mapping ? 'TVL da rede indisponível ou desatualizado.' : 'Rede sem mapeamento confiável no DefiLlama.'), chain: mapping?.chain ?? null };
+    let tvl: FundamentalSnapshot['tvl'] = { ...missing('DefiLlama', mapping?.chain ? 'TVL da rede indisponível ou desatualizado.' : 'Rede sem mapeamento confiável no DefiLlama.'), chain: mapping?.chain ?? null };
     let btcCorrelation: FundamentalSnapshot['btcCorrelation'] = { ...missing('Binance Spot', 'Retornos diários insuficientes ou desatualizados.'), observations: 0, windowDays: 30 };
     const [coinResponse, tvlResponse, returnsResponse] = await Promise.allSettled([
-      mapping ? getJson(`https://api.coingecko.com/api/v3/coins/${encodeURIComponent(mapping.coinId)}?localization=false&tickers=false&community_data=false&developer_data=false&sparkline=false`) : Promise.resolve(null),
-      mapping ? getJson(`https://api.llama.fi/v2/historicalChainTvl/${encodeURIComponent(mapping.chain)}`) : Promise.resolve(null),
+      mapping ? coinMarkets() : Promise.resolve(null),
+      mapping?.chain ? getJson(`https://api.llama.fi/v2/historicalChainTvl/${encodeURIComponent(mapping.chain)}`) : Promise.resolve(null),
       Promise.all([candleFetcher(symbol, '1d', 40), symbol === 'BTCUSDT' ? Promise.resolve(null) : candleFetcher('BTCUSDT', '1d', 40)]),
     ]);
-    if (coinResponse.status === 'fulfilled' && mapping && coinResponse.value && typeof coinResponse.value === 'object') {
-      const data = coinResponse.value as { id?: unknown; symbol?: unknown; market_data?: { circulating_supply?: unknown; max_supply?: unknown; last_updated?: unknown } };
-      const market = data.market_data, asOf = typeof market?.last_updated === 'string' ? Date.parse(market.last_updated) : NaN;
-      if (data.id === mapping.coinId && typeof data.symbol === 'string' && `${data.symbol.toUpperCase()}USDT` === symbol && isRecent(asOf, now, DAY)) {
-        if (typeof market?.circulating_supply === 'number' && Number.isFinite(market.circulating_supply) && market.circulating_supply > 0) circulating = valueAt(market.circulating_supply, 'CoinGecko', asOf);
-        if (typeof market?.max_supply === 'number' && Number.isFinite(market.max_supply) && market.max_supply > 0) maximum = valueAt(market.max_supply, 'CoinGecko', asOf);
+    if (coinResponse.status === 'fulfilled' && mapping && coinResponse.value) {
+      const data = coinResponse.value.get(mapping.coinId);
+      const asOf = typeof data?.last_updated === 'string' ? Date.parse(data.last_updated) : NaN;
+      if (data?.id === mapping.coinId && typeof data.symbol === 'string' && `${data.symbol.toUpperCase()}USDT` === symbol && isRecent(asOf, now, DAY)) {
+        if (typeof data.circulating_supply === 'number' && Number.isFinite(data.circulating_supply) && data.circulating_supply > 0) circulating = valueAt(data.circulating_supply, 'CoinGecko', asOf);
+        if (typeof data.max_supply === 'number' && Number.isFinite(data.max_supply) && data.max_supply > 0) maximum = valueAt(data.max_supply, 'CoinGecko', asOf);
       }
     }
-    if (tvlResponse.status === 'fulfilled' && mapping && Array.isArray(tvlResponse.value)) {
+    if (tvlResponse.status === 'fulfilled' && mapping?.chain && Array.isArray(tvlResponse.value)) {
       const points = tvlResponse.value.filter((point: unknown): point is { date: number; tvl: number } => Boolean(point && typeof point === 'object' && typeof (point as { date?: unknown }).date === 'number' && typeof (point as { tvl?: unknown }).tvl === 'number' && Number.isFinite((point as { tvl: number }).tvl) && (point as { tvl: number }).tvl >= 0 && isRecent((point as { date: number }).date * 1000, now, 3 * DAY)));
       const latest = points.sort((a, b) => b.date - a.date)[0];
       if (latest) tvl = { ...valueAt(latest.tvl, 'DefiLlama', latest.date * 1000), chain: mapping.chain };
@@ -86,8 +161,8 @@ export function createFundamentalService(options: { fetcher?: typeof fetch; cand
     if (existing) return existing;
     const request = load(symbol).then(snapshot => {
       if (cache.size >= 100) cache.delete(cache.keys().next().value!);
-      const hasData = snapshot.supply.circulating.value !== null || snapshot.tvl.value !== null || snapshot.btcCorrelation.value !== null;
-      cache.set(symbol, { snapshot, expires: clock() + (hasData ? 300_000 : 60_000) });
+      const incomplete = (Boolean(mappings[symbol]) && snapshot.supply.circulating.value === null) || (Boolean(mappings[symbol]?.chain) && snapshot.tvl.value === null) || snapshot.btcCorrelation.value === null;
+      cache.set(symbol, { snapshot, expires: clock() + (incomplete ? 60_000 : 300_000) });
       return snapshot;
     }).finally(() => pending.delete(symbol));
     pending.set(symbol, request);

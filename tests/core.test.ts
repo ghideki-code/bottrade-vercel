@@ -10,9 +10,12 @@ test('filtra stablecoins e pares sem liquidez, sem inventar preços', () => {
     { symbol:'USDCUSDT', lastPrice:'1', priceChangePercent:'0', highPrice:'1', lowPrice:'1', quoteVolume:'5000000' },
     { symbol:'ABCUSDT', lastPrice:'2', priceChangePercent:'0', highPrice:'2', lowPrice:'1', quoteVolume:'20' },
     { symbol:'ETHUSDT', lastPrice:'not-a-price', priceChangePercent:'0', highPrice:'2', lowPrice:'1', quoteVolume:'5000000' },
+    { symbol:'JUPUSDT', lastPrice:'1', priceChangePercent:'0', highPrice:'1', lowPrice:'1', quoteVolume:'2000000' },
+    { symbol:'SYRUPUSDT', lastPrice:'1', priceChangePercent:'0', highPrice:'1', lowPrice:'1', quoteVolume:'2000000' },
+    { symbol:'BTCUPUSDT', lastPrice:'1', priceChangePercent:'0', highPrice:'1', lowPrice:'1', quoteVolume:'2000000' },
   ];
   const result = parseTickers(input, 123);
-  assert.equal(result.length, 1); assert.equal(result[0].symbol, 'BTCUSDT'); assert.equal(result[0].price, 50000); assert.equal(result[0].updatedAt, 123);
+  assert.deepEqual(result.map(item => item.symbol), ['BTCUSDT', 'JUPUSDT', 'SYRUPUSDT']); assert.equal(result[0].price, 50000); assert.equal(result[0].updatedAt, 123);
 });
 
 test('agrega OHLCV em buckets UTC de cinco dias', () => {

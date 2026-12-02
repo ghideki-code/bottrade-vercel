@@ -1,6 +1,7 @@
 export type Candle = { time: number; open: number; high: number; low: number; close: number; volume: number; closeTime: number };
 export type Ticker = { symbol: string; base: string; price: number; change24h: number; high24h: number; low24h: number; volume24h: number; sector: string; updatedAt: number };
 const stablecoins = new Set(['USDC', 'USDT', 'FDUSD', 'TUSD', 'USDP', 'DAI', 'BUSD', 'EUR', 'AEUR', 'USD1', 'PYUSD', 'USDD', 'USTC']);
+const leveragedUnderlyings = new Set(['BTC', 'ETH', 'BNB', 'XRP', 'ADA', 'SOL', 'LINK', 'DOT', 'LTC', 'EOS', 'TRX', 'SUSHI', 'UNI', 'XTZ', 'FIL', 'AAVE', 'YFI', 'BCH', 'ATOM', 'DOGE', 'MATIC', 'SXP']);
 const sectors: Record<string, string> = { BTC: 'Reserva de valor', ETH: 'Layer 1', SOL: 'Layer 1', BNB: 'Layer 1', ADA: 'Layer 1', AVAX: 'Layer 1', XRP: 'Pagamentos', DOGE: 'Meme', SHIB: 'Meme', LINK: 'Infraestrutura', UNI: 'DeFi', AAVE: 'DeFi', ARB: 'Layer 2', OP: 'Layer 2', SUI: 'Layer 1', NEAR: 'Layer 1', DOT: 'Layer 1', LTC: 'Pagamentos' };
 export const intervals = new Set(['1m','5m','15m','30m','1h','3h','4h','6h','12h','1d','3d','5d','1w']);
 const cache = new Map<string, { expires: number; data: unknown }>();
@@ -31,7 +32,8 @@ export function parseTickers(input: unknown, now = Date.now()): Ticker[] {
     const symbol = String(r.symbol || '');
     if (!/^[A-Z0-9]{2,20}USDT$/.test(symbol)) return [];
     const base = symbol.slice(0, -4);
-    if (stablecoins.has(base) || /(?:UP|DOWN|BULL|BEAR)$/.test(base)) return [];
+    const leveraged = base.match(/^(.+?)(UP|DOWN|BULL|BEAR)$/);
+    if (stablecoins.has(base) || (leveraged && leveragedUnderlyings.has(leveraged[1]))) return [];
     const price = Number(r.lastPrice), change24h = Number(r.priceChangePercent), high24h = Number(r.highPrice), low24h = Number(r.lowPrice), volume24h = Number(r.quoteVolume);
     if (![price, change24h, high24h, low24h, volume24h].every(Number.isFinite) || price <= 0 || volume24h < 1_000_000) return [];
     return [{ symbol, base, price, change24h, high24h, low24h, volume24h, sector: sectors[base] || 'Outros', updatedAt: now }];

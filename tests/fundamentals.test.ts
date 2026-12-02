@@ -17,7 +17,7 @@ const makeMetricSources = () => {
   const fetcher = (async (input: string | URL | Request) => {
     calls++;
     const url = String(input);
-    if (url.includes('coingecko')) return Response.json({ id: 'bitcoin', symbol: 'btc', market_data: { circulating_supply: 19_000_000, max_supply: 21_000_000, last_updated: new Date(now - 1000).toISOString() } });
+    if (url.includes('coingecko')) return Response.json([{ id: 'bitcoin', symbol: 'btc', circulating_supply: 19_000_000, max_supply: 21_000_000, last_updated: new Date(now - 1000).toISOString() }]);
     if (url.includes('llama')) return Response.json([{ date: Math.floor((now - day) / 1000), tvl: 1234567 }]);
     return new Response(null, { status: 404 });
   }) as typeof fetch;
@@ -54,7 +54,7 @@ test('conecta e identifica fontes, agrega TVL de rede e reutiliza cache', async 
 });
 
 test('apresenta resultados parciais quando fontes estão indisponíveis ou sem máximo', async () => {
-  const fetcher = (async (input: string | URL | Request) => String(input).includes('coingecko') ? Response.json({ id: 'bitcoin', symbol: 'btc', market_data: { circulating_supply: 19_000_000, max_supply: null, last_updated: new Date(now - 1000).toISOString() } }) : new Response(null, { status: 503 })) as typeof fetch;
+  const fetcher = (async (input: string | URL | Request) => String(input).includes('coingecko') ? Response.json([{ id: 'bitcoin', symbol: 'btc', circulating_supply: 19_000_000, max_supply: null, last_updated: new Date(now - 1000).toISOString() }]) : new Response(null, { status: 503 })) as typeof fetch;
   const service = createFundamentalService({ fetcher, candleFetcher: async () => ({ candles: history() }), clock: () => now });
   const result = await service('BTCUSDT');
   assert.equal(result.supply.circulating.value, 19_000_000);
@@ -64,13 +64,75 @@ test('apresenta resultados parciais quando fontes estão indisponíveis ou sem m
 });
 
 test('rejeita identidades incorretas e dados antigos sem inventar valores', async () => {
-  const fetcher = (async (input: string | URL | Request) => String(input).includes('coingecko') ? Response.json({ id: 'bitcoin', symbol: 'other', market_data: { circulating_supply: 19, max_supply: 21, last_updated: new Date(now - 1000).toISOString() } }) : Response.json([{ date: Math.floor((now - 4 * day) / 1000), tvl: 100 }])) as typeof fetch;
+  const fetcher = (async (input: string | URL | Request) => String(input).includes('coingecko') ? Response.json([{ id: 'bitcoin', symbol: 'other', circulating_supply: 19, max_supply: 21, last_updated: new Date(now - 1000).toISOString() }]) : Response.json([{ date: Math.floor((now - 4 * day) / 1000), tvl: 100 }])) as typeof fetch;
   const service = createFundamentalService({ fetcher, candleFetcher: async () => ({ candles: [] }), clock: () => now });
   const result = await service('BTCUSDT');
   assert.equal(result.supply.circulating.value, null);
   assert.equal(result.tvl.value, null);
   assert.equal(result.btcCorrelation.value, null);
   await assert.rejects(service('../bad'));
+});
+
+test('ativo mapeado sem rede retorna oferta sem inventar TVL', async () => {
+  const requested: string[] = [];
+  const fetcher = (async (input: string | URL | Request) => {
+    requested.push(String(input));
+    return Response.json([{ id: 'jupiter-exchange-solana', symbol: 'jup', circulating_supply: 42, max_supply: 100, last_updated: new Date(now - 1000).toISOString() }]);
+  }) as typeof fetch;
+  const service = createFundamentalService({ fetcher, candleFetcher: async () => ({ candles: history() }), clock: () => now });
+  const result = await service('JUPUSDT');
+  assert.equal(result.supply.circulating.value, 42);
+  assert.equal(result.supply.maximum.value, 100);
+  assert.equal(result.tvl.value, null);
+  assert.equal(result.tvl.chain, null);
+  assert.equal(requested.length, 1);
+  assert.match(requested[0], /jupiter-exchange-solana/);
+  assert.notEqual(result.btcCorrelation.value, null);
+});
+
+test('rede recém-mapeada usa o identificador correto no DefiLlama', async () => {
+  const requested: string[] = [];
+  const fetcher = (async (input: string | URL | Request) => {
+    const url = String(input); requested.push(url);
+    return url.includes('coingecko') ? Response.json([{ id: 'ripple', symbol: 'xrp', circulating_supply: 1000, max_supply: 2000, last_updated: new Date(now - 1000).toISOString() }]) : Response.json([{ date: Math.floor((now - day) / 1000), tvl: 123 }]);
+  }) as typeof fetch;
+  const service = createFundamentalService({ fetcher, candleFetcher: async () => ({ candles: history() }), clock: () => now });
+  const result = await service('XRPUSDT');
+  assert.equal(result.tvl.chain, 'XRPL');
+  assert.equal(result.tvl.value, 123);
+  assert.ok(requested.some(url => url.endsWith('/historicalChainTvl/XRPL')));
+});
+
+test('consulta em lote é compartilhada entre ativos diferentes', async () => {
+  let requests = 0;
+  const fetcher = (async () => {
+    requests++;
+    return Response.json([
+      { id: 'jupiter-exchange-solana', symbol: 'jup', circulating_supply: 42, max_supply: 100, last_updated: new Date(now - 1000).toISOString() },
+      { id: 'chainlink', symbol: 'link', circulating_supply: 55, max_supply: null, last_updated: new Date(now - 1000).toISOString() },
+    ]);
+  }) as typeof fetch;
+  const service = createFundamentalService({ fetcher, candleFetcher: async () => ({ candles: history() }), clock: () => now });
+  const [jup, link] = await Promise.all([service('JUPUSDT'), service('LINKUSDT')]);
+  assert.equal(requests, 1);
+  assert.equal(jup.supply.circulating.value, 42);
+  assert.equal(link.supply.circulating.value, 55);
+  assert.equal(link.supply.maximum.value, null);
+});
+
+test('limita tentativas após bloqueio externo e recupera dados parciais', async () => {
+  let requests = 0, time = now;
+  const fetcher = (async () => {
+    requests++;
+    return requests === 1 ? new Response(null, { status: 429 }) : Response.json([{ id: 'jupiter-exchange-solana', symbol: 'jup', circulating_supply: 42, max_supply: 100, last_updated: new Date(time).toISOString() }]);
+  }) as typeof fetch;
+  const service = createFundamentalService({ fetcher, candleFetcher: async () => ({ candles: history() }), clock: () => time });
+  assert.equal((await service('JUPUSDT')).supply.circulating.value, null);
+  assert.equal((await service('LINKUSDT')).supply.circulating.value, null);
+  assert.equal(requests, 1);
+  time += 61_000;
+  assert.equal((await service('JUPUSDT')).supply.circulating.value, 42);
+  assert.equal(requests, 2);
 });
 
 test('ativos sem mapeamento não recebem dados de outro token', async () => {
