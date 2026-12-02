@@ -1,3 +1,7 @@
 {
-  "crons": []
+  "buildCommand": "npx vite build",
+  "rewrites": [
+    { "source": "/api/:path*", "destination": "/api/index" },
+    { "source": "/((?!api/).*)", "destination": "/index.html" }
+  ]
 }

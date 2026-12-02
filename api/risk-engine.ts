@@ -16,7 +16,8 @@ type RiskInput={
 function num(v:unknown,fallback=0){const n=Number(v);return Number.isFinite(n)?n:fallback}
 function round(v:number,d=4){const p=10**d;return Math.round(v*p)/p}
 
-export async function POST(req:Request){
+export async function POST(_req:Request){return new Response(JSON.stringify({error:'PAPER_ENGINE_UNAVAILABLE'}),{status:503,headers:{'content-type':'application/json'}})}
+async function unsafeLegacyRiskCheck(req:Request){
  try{
   const b=await req.json().catch(()=>({})) as RiskInput;
   const equity=num(b.equity,1000);
