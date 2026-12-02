@@ -1,15 +1,16 @@
 import { atr, average, deviation, ema, macd, pivotPoints, rsi } from './quantIndicators';
+import type { FundamentalMetric, FundamentalSnapshot } from './fundamentalTypes';
 
 export type MarketCandle = { time: number; open: number; high: number; low: number; close: number; volume: number; closeTime: number };
 export type AgentStatus = 'ALTA' | 'BAIXA' | 'NEUTRO' | 'DATA_INSUFFICIENT';
-export type AgentResult = { name: string; status: AgentStatus; detail: string };
+export type AgentResult = { name: string; status: AgentStatus; detail: string; contributesToConfluence?: boolean };
 export type AgentWeights = Record<string, number>;
 export type AnalysisContext = {
   intervalMs?: number;
   weights?: AgentWeights;
   fear?: { value: number; timestamp: number; source: string };
   depth?: { bids: [string, string][]; asks: [string, string][]; updatedAt: number };
-  fundamental?: { circulatingSupply: number; maxSupply: number; tvlUsd: number; btcCorrelation: number; source: string; updatedAt: number };
+  fundamental?: FundamentalSnapshot;
 };
 export type Confluence = { status: AgentStatus; score: number | null; included: number; totalWeight: number };
 
@@ -41,7 +42,7 @@ function readBook(depth: AnalysisContext['depth'], now: number) {
 export function calculateConfluence(agents: AgentResult[], weights: AgentWeights = {}): Confluence {
   let sum = 0, totalWeight = 0, included = 0;
   for (const agent of agents) {
-    if (agent.name === CONSENSUS || agent.status === 'DATA_INSUFFICIENT') continue;
+    if (agent.name === CONSENSUS || agent.status === 'DATA_INSUFFICIENT' || agent.contributesToConfluence === false) continue;
     const candidate = weights[agent.name] ?? 1;
     const weight = Number.isFinite(candidate) ? Math.max(0, Math.min(5, candidate)) : 0;
     if (!weight) continue;
@@ -74,8 +75,16 @@ export function analyzeCandles(candles: MarketCandle[], now = Date.now(), contex
   const technical = result(AGENT_NAMES[0], direction(emaVote + rsiVote + macdVote), `EMA 9/21 ${fmt(ema9, 4)}/${fmt(ema21, 4)} · RSI ${fmt(rsiValue, 1)} · MACD ${macdValue ? fmt(macdValue.line - macdValue.signal, 4) : 'requer 34 candles'} · Bollinger ${fmt(mean - 2 * std, 4)}–${fmt(mean + 2 * std, 4)} · Estocástico ${fmt(stochastic, 1)}.`);
 
   const fundamentals = context.fundamental;
-  const fundamentalValid = fundamentals && current(fundamentals.updatedAt, now, 86_400_000) && fundamentals.source.trim() && [fundamentals.circulatingSupply, fundamentals.maxSupply, fundamentals.tvlUsd, fundamentals.btcCorrelation].every(Number.isFinite) && fundamentals.circulatingSupply >= 0 && fundamentals.maxSupply > 0 && fundamentals.circulatingSupply <= fundamentals.maxSupply && fundamentals.tvlUsd >= 0 && Math.abs(fundamentals.btcCorrelation) <= 1;
-  const fundamental = fundamentalValid ? result(AGENT_NAMES[1], 'NEUTRO', `Oferta circulante ${fmt(fundamentals.circulatingSupply / fundamentals.maxSupply * 100, 1)}% · TVL $${fmt(fundamentals.tvlUsd, 0)} · correlação BTC ${fmt(fundamentals.btcCorrelation)}. Fonte: ${fundamentals.source}. Não implica direção.`) : result(AGENT_NAMES[1], 'DATA_INSUFFICIENT', 'Tokenomics, TVL e correlação macro não estão conectados; candles não substituem esses dados.');
+  const available = (metric: FundamentalMetric | undefined, maxAge: number) => metric && typeof metric.value === 'number' && Number.isFinite(metric.value) && typeof metric.asOf === 'number' && current(metric.asOf, now, maxAge);
+  const circulating = fundamentals?.supply.circulating, maximum = fundamentals?.supply.maximum, tvl = fundamentals?.tvl, correlation = fundamentals?.btcCorrelation;
+  const supplyValid = available(circulating, 86_400_000) && circulating!.value! > 0;
+  const tvlValid = available(tvl, 3 * 86_400_000) && tvl!.value! >= 0 && Boolean(tvl!.chain);
+  const correlationValid = available(correlation, 2 * 86_400_000) && Math.abs(correlation!.value!) <= 1 && correlation!.observations >= 20;
+  const maxValid = available(maximum, 86_400_000) && maximum!.value! > 0;
+  const supplyDetail = supplyValid ? `Oferta circulante ${fmt(circulating!.value!, 0)}${maxValid && circulating!.value! <= maximum!.value! ? ` (${fmt(circulating!.value! / maximum!.value! * 100, 1)}% da máxima)` : maxValid ? ' (acima da máxima informada)' : ' (máxima não informada)'}` : 'Oferta circulante indisponível';
+  const tvlDetail = tvlValid ? `TVL da rede ${tvl!.chain}: $${fmt(tvl!.value!, 0)}` : 'TVL da rede indisponível';
+  const correlationDetail = correlationValid ? `correlação BTC de retornos diários: ${fmt(correlation!.value!)}` : 'correlação BTC indisponível';
+  const fundamental: AgentResult = { ...result(AGENT_NAMES[1], supplyValid && tvlValid && correlationValid ? 'NEUTRO' : 'DATA_INSUFFICIENT', `${supplyDetail} · ${tvlDetail} · ${correlationDetail}. Fontes e datas no painel. TVL é da rede, não do token; não implica direção.`), contributesToConfluence: false };
 
   const book = readBook(context.depth, now);
   const fear = context.fear && current(context.fear.timestamp, now, 48 * 60 * 60_000) && Number.isFinite(context.fear.value) && context.fear.value >= 0 && context.fear.value <= 100 ? context.fear : null;

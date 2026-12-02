@@ -55,11 +55,17 @@ test('sentimento usa somente fontes recentes e book não cruzado', () => {
 });
 
 test('fundamentalista requer dados completos e não produz direção artificial', () => {
-  const fundamental = { circulatingSupply: 75, maxSupply: 100, tvlUsd: 1_000_000, btcCorrelation: 0.8, source: 'Teste', updatedAt: now - 1000 };
+  const metric = (value: number | null) => ({ value, source: 'Teste', asOf: now - 1000 });
+  const fundamental = { symbol: 'BTCUSDT', supply: { circulating: metric(75), maximum: metric(100) }, tvl: { ...metric(1_000_000), chain: 'Bitcoin' }, btcCorrelation: { ...metric(0.8), observations: 30, windowDays: 30 }, updatedAt: now - 1000 };
   const data = analyzeCandles(candles(), now, { fundamental });
   assert.equal(agent(data, 'Fundamentalista').status, 'NEUTRO');
   assert.match(agent(data, 'Fundamentalista').detail, /75\.0%/);
-  assert.equal(agent(analyzeCandles(candles(), now, { fundamental: { ...fundamental, maxSupply: 0 } }), 'Fundamentalista').status, 'DATA_INSUFFICIENT');
+  assert.equal(agent(data, 'Fundamentalista').contributesToConfluence, false);
+  const informative = agent(data, 'Fundamentalista');
+  assert.equal(calculateConfluence([informative]).status, 'DATA_INSUFFICIENT');
+  assert.equal(agent(analyzeCandles(candles(), now, { fundamental: { ...fundamental, supply: { ...fundamental.supply, maximum: metric(null) } } }), 'Fundamentalista').status, 'NEUTRO');
+  assert.equal(agent(analyzeCandles(candles(), now, { fundamental: { ...fundamental, tvl: { ...fundamental.tvl, value: null } } }), 'Fundamentalista').status, 'DATA_INSUFFICIENT');
+  assert.equal(agent(analyzeCandles(candles(), now, { fundamental: { ...fundamental, btcCorrelation: { ...fundamental.btcCorrelation, asOf: now - 3 * 86_400_000 } } }), 'Fundamentalista').status, 'DATA_INSUFFICIENT');
 });
 
 test('confluência ponderada exclui o próprio consenso e dados ausentes', () => {
